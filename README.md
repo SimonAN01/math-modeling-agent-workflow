@@ -1,5 +1,7 @@
 # 通用智能体数学建模工作流
 
+> **个人自用** · [查看当前使用的六阶段技能](https://github.com/SimonAN01/math-modeling-agent-workflow/tree/personal-use#readme)
+
 这是面向各种智能体、代理框架和人工协作环境的六阶段数模工作流。它采用普通 Markdown 技能文件、项目台账和命令行脚本，不依赖某一家智能体产品。入口为 `1start-mathmodel`；也可以把每个阶段文件转换成目标平台的提示词、规则文件或工具说明。
 
 ```text
