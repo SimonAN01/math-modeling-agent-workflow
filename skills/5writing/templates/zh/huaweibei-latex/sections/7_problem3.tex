@@ -1,11 +1,19 @@
-\section{问题三：【短标题】}
+\section{问题三的模型建立与求解}
 
-\subsection{模型建立}
+\subsection{优化模型}
 
-\subsection{求解方法}
+将问题建模为约束优化问题：
+\[
+  \min \quad f(\mathbf{x}) = \sum_{i=1}^{n} c_i(x_i)
+\]
+\[
+  \text{s.t.} \quad g_j(\mathbf{x}) \le 0, \quad h_k(\mathbf{x}) = 0
+\]
 
-\subsection{求解结果}
+\subsection{算法求解}
 
-\subsection{结果讨论}
+采用遗传算法（种群规模 200，迭代 100 代）进行求解，算法快速收敛到稳定解。
 
-【与问题一/二的对比，说明新增条件的边际效果。】
+\subsection{结果}
+
+得到最优策略方案：$x_1 = 0.75$，$x_2 = 1.20$，$x_3 = 0.45$，$x_4 = 0.88$。

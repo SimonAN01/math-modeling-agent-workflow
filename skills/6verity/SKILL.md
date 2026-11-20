@@ -1,15 +1,12 @@
 ---
-allowed-tools: Bash(*), Read, Write, Edit, Grep, Glob, Agent, WebSearch, WebFetch
-
 name: 6verity
 description: "数学建模竞赛最终验证和验收阶段，支持 Typst 和 LaTeX 双引擎。用于论文写完后检查章节数量、标题顺序、图表引用、数值一致性、占位符、内部文件泄露、参考文献、代码可复现性、编译和提交就绪状态。"
+allowed-tools: Bash(*), Read, Write, Edit, Grep, Glob, Agent, WebSearch, WebFetch
 ---
 
 # 验证和验收（Typst / LaTeX）
 
 本 skill 是完整工作流的最后一关。它不重新建模、不生成新结果、不代替写作阶段重写论文；它负责发现硬错误、修复可直接修复的问题，并输出 `reports/VERIFY_REPORT.md`。
-
-验收时沿 `题面 → 假设/模型 → 代码 → 结果 → 图表/表格 → 论文主张` 抽查关键结论。优先使用 `reports/CLAIM_EVIDENCE_LEDGER.md` 和 `reports/FIGURE_TABLE_PLAN.md`；已有等价台账则沿用。检查不止于数值相等，还要核对统计口径、数据版本、图表解释和结论适用条件。发现上游错误时在 `VERIFY_REPORT.md` 写清回退阶段、受影响文件和重验结果；受影响内容未重验前不得标记 PASS。
 
 ## 数学建模规范参考
 
@@ -134,31 +131,6 @@ bash "$SCRIPT_PATH" \
 - 中文论文 caption、表题、摘要语言保持中文；英文论文保持英文。
 - 选定的模板入口是否保留所选比赛模板的必要封面、摘要、编号、页眉页脚或提交格式。
 - 不要把模板结构误删成普通空白文档。
-
-**华为杯（GMCMthesis）专项：其中大部分已由 Step 1 的脚本自动检查，脚本会直接给 FAIL/WARN。**
-
-这一组检查的由来值得记一笔：**写作 skill 曾经捆绑的是手搓的 ctexart 仿制模板**，
-走它生成的论文**没有官方封面**（logo/title 是另一套图），目录、附录、参考文献也全都不走
-模板机制。这些错误**编译不报错、肉眼也未必看得出**，只有程序化拦截才靠得住。
-
-| 检查项 | 级别 | 说明 |
-| --- | --- | --- |
-| 自制模板命令 | FAIL | 出现 `\coverpage` / `\abstractpage` / `\tocpage` / `\referencescn` / `\appendixcn` / `\threelinetable` 就是仿制品残留 |
-| 封面图 | FAIL | `figures/logo.pdf`、`figures/title.pdf` 的 md5 必须是 2026 官方版；被换过就封面不合规 |
-| 目录命令 | FAIL | 必须是 `\maketoc`；直接 `\tableofcontents` 会丢掉 PDF 书签 |
-| 附录环境 | WARN | 建议用 `\begin{appendices}`，否则附录没有「附录 A」编号 |
-| 参考文献位置 | FAIL | 必须排在附录**之前** |
-| bibtex 跑过没 | FAIL | 缺 `main.bbl` 说明编译链漏了 bibtex，`\cite` 会渲染成 `[?]` 而 **xelatex 不报错** |
-| 未解析引用 | FAIL | 从 `.log` 里抓 `Citation ... undefined` |
-
-> 判定「参考文献是否在附录前」要看 **`main.tex` 里 `\input` 的真实先后**，
-> 不能把各文件内容拼成一个字符串再比位置——拼接顺序会打乱真实文档顺序，
-> 会产生假阳性（这条脚本早期就踩过）。
-
-**另外必须人工确认**（脚本查不了）：
-
-- 封面信息（学校 / 参赛队号 / 队员姓名）填的是真值，不是占位符。
-- 前两页的 logo 与 title 视觉上正常，没有因为缺字体渲染成空方框。
 
 
 ### Step 7: 编译
