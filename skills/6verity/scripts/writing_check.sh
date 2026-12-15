@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -u
+set -eu
 
 usage() {
   cat <<'EOF'
@@ -9,6 +9,8 @@ Usage:
 
 Options:
   --root-dir DIR          Project root. Defaults to the parent of paper-dir.
+  --template-main FILE   Original template entry for checking fixed section order and sample content.
+  --problem-count N      Exact task count in templates with per-problem files.
   --main FILE            Paper entry file. Supports both Typst (main.typ) and LaTeX (main.tex). Defaults to <paper-dir>/main.typ, then main.tex.
   --sections-dir DIR     Section directory. Defaults to <paper-dir>/sections when it exists.
   --references FILE      Reference file. Defaults to <paper-dir>/references.typ when it exists.
@@ -39,9 +41,19 @@ ALL_RESULTS_FILE="${ALL_RESULTS_FILE:-}"
 NO_INTERNAL_CHECK="${NO_INTERNAL_CHECK:-0}"
 EXTRA_INTERNAL_TERMS=()
 POSITIONAL=()
+TEMPLATE_MAIN=""
+PROBLEM_COUNT=""
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --template-main)
+      TEMPLATE_MAIN="${2:?expected a reference entry}"
+      shift 2
+      ;;
+    --problem-count)
+      PROBLEM_COUNT="${2:?expected a positive integer}"
+      shift 2
+      ;;
     --paper-dir)
       PAPER_DIR="${2:-}"
       shift 2
@@ -168,7 +180,9 @@ if [ -z "$RESULTS_FILE" ]; then
   fi
 fi
 
-if [ -z "$PROBLEM_ANALYSIS_FILE" ] && [ -f "$ROOT_DIR/PROBLEM_ANALYSIS.md" ]; then
+if [ -z "$PROBLEM_ANALYSIS_FILE" ] && [ -f "$ROOT_DIR/reports/ANALYSIS_MODELING_REPORT.md" ]; then
+  PROBLEM_ANALYSIS_FILE="$ROOT_DIR/reports/ANALYSIS_MODELING_REPORT.md"
+elif [ -z "$PROBLEM_ANALYSIS_FILE" ] && [ -f "$ROOT_DIR/PROBLEM_ANALYSIS.md" ]; then
   PROBLEM_ANALYSIS_FILE="$ROOT_DIR/PROBLEM_ANALYSIS.md"
 fi
 
@@ -176,7 +190,7 @@ if [ -z "$ALL_RESULTS_FILE" ] && [ -n "$FIGURES_DIR" ] && [ -f "$FIGURES_DIR/all
   ALL_RESULTS_FILE="$FIGURES_DIR/all_results.json"
 fi
 
-export PAPER_DIR ROOT_DIR MAIN_FILE SECTIONS_DIR REFERENCES_FILE FIGURES_DIR
+export TEMPLATE_MAIN PROBLEM_COUNT PAPER_DIR ROOT_DIR MAIN_FILE SECTIONS_DIR REFERENCES_FILE FIGURES_DIR
 export RESULTS_FILE PROBLEM_ANALYSIS_FILE ALL_RESULTS_FILE NO_INTERNAL_CHECK
 if [ "${#EXTRA_INTERNAL_TERMS[@]}" -gt 0 ]; then
   EXTRA_INTERNAL_TERMS_STR="$(printf '%s\n' "${EXTRA_INTERNAL_TERMS[@]}")"
@@ -305,7 +319,15 @@ if results_file:
 if not paper.exists():
     fail(f"paper directory not found: {paper}")
 
-if not main.exists():
+template = opt_path("TEMPLATE_MAIN")
+expected = os.environ["PROBLEM_COUNT"]
+if expected and not re.fullmatch("[1-9][0-9]*", expected):
+    fail("invalid problem count")
+    sys.exit(2)
+if template and (not template.is_file() or template.suffix != main.suffix or template.resolve() == main.resolve()):
+    fail("expected a separate original template entry of the same engine")
+    sys.exit(2)
+if not main.is_file() or main.suffix not in {".typ", ".tex"}:
     fail(f"missing main paper file: {main}")
     sys.exit(exit_code)
 
@@ -315,7 +337,18 @@ is_typst = main.suffix == ".typ"
 engine_name = "LaTeX" if is_latex else "Typst"
 info(f"detected engine: {engine_name} (main suffix: {main.suffix})")
 
-main_text = read(main)
+def source(path):
+    # Whole comment lines and fenced examples are not active manuscript content.
+    text = read(path)
+    if is_latex:
+        return re.sub(r"(?m)^[ \t]*%.*$|(?<!\\)%.*$", "", text)
+    return re.sub(r'(?m)^[ \t]*//.*$|(?s:```.*?```)', '', text)
+
+main_text = source(main)
+if is_latex and re.search(r"\\newcommand\{\\TotalPages\}\{\d+\}|\\tocentry\{|\\thepage.*of \?\?", main_text):
+    warn("manual page totals or contents detected; check against rendered PDF")
+if not main_text.strip():
+    fail("empty paper entry")
 
 # Section file extension matches engine
 section_ext = "*.tex" if is_latex else "*.typ"
@@ -338,15 +371,87 @@ info(f"section file count: {len(section_files)}")
 if not section_files:
     warn(f"no separate section {section_ext} files detected; treating paper as a single-file {engine_name} document")
 
-# Include/input detection: Typst uses #include("..."), LaTeX uses \input{...} or \include{...}
-if is_typst:
-    include_re = re.compile(r'#include\(\s*"([^"]+\.typ)"\s*\)')
-    includes = include_re.findall(main_text)
-else:
-    include_re = re.compile(r'\\(?:input|include)\s*\{([^}]+)\}')
-    raw_includes = [inc.strip() for inc in include_re.findall(main_text)]
-    # LaTeX \input{name} may omit .tex extension; normalize by appending .tex if missing
-    includes = [inc if inc.endswith(".tex") else inc + ".tex" for inc in raw_includes]
+# Compare literal links in the entry. Dynamic macro expansion still needs PDF review.
+def links(text):
+    if is_typst:
+        return re.findall(r'(?:#include\s*(?:\(\s*)?|(?<![\w#])include\(\s*)"([^"]+\.typ)"', text)
+    names = re.findall(r'\\(?:input|include)\s*\{([^}]+)\}', text)
+    return [s if s.endswith(".tex") else s + ".tex" for s in map(str.strip, names)]
+
+def imports(text):
+    return re.findall(r'#import\s+"([^"]+\.typ)"', text) if is_typst else []
+
+def roles(names):
+    result = []
+    for name in names:
+        role = re.sub(r'^\d+[_-]', '', Path(name).stem)
+        if re.fullmatch(r'problem\d+', role):
+            if result and result[-1] == 'problem*':
+                continue
+            role = 'problem*'
+        result.append(role)
+    return result
+
+def layout(text):
+    # Inspect explicit baseline declarations only. Never rewrite layout on a mismatch.
+    if is_latex:
+        pattern = (r"\\(?:documentclass|usepackage)\s*(?:\[[^\]]*\]\s*)?\{[^{}]+\}"
+                   r"|\\(?:geometry|newgeometry|linespread|setmainfont|setCJKmainfont)\s*\{[^{}]+\}"
+                   r"|\\setlength\s*\{\\(?:parindent|textwidth|textheight)\}\s*\{[^{}]+\}")
+        return [re.sub(r"\s+", "", m) for m in re.findall(pattern, text)
+                if not m.startswith(r"\usepackage") or m.endswith("{geometry}")]
+    anchors = []
+    # Whitelist page dimensions and typography. Running titles and author fields vary.
+    for obj, params in [("page", "paper|margin|width|height"),
+                        ("text", "font|size"), ("par", "leading|spacing|first-line-indent")]:
+        calls = extract_calls(re.sub(r"(?m)^\s*#?set\s+" + obj + r"\s*\(", "#baseline(", text), "baseline")
+        for _, _, body in calls:
+            for k, v in re.findall(r"(?:^|,)\s*(" + params + r"):\s*(\([^)]*\)|[^,\n]+)", body):
+                anchors.append((obj, k, re.sub(r"\s+", "", v)))
+    return anchors
+
+includes = links(main_text)
+modules = imports(main_text)
+module_paths = [(main.parent / name).resolve() for name in modules]
+for path in module_paths:
+    if not path.is_file():
+        fail(f"missing imported module: {rel(path)}")
+if template:
+    base = source(template)
+    if layout(base) != layout(main_text):
+        fail("template layout declarations changed; compare document class, margins, fonts and spacing")
+    if "#symbols-table(" in base and "#symbols-table(" not in main_text:
+        fail("template symbol table call missing")
+    if roles(links(base)) != roles(includes) or roles(imports(base)) != roles(modules):
+        fail(f"fixed template section order changed: {roles(links(base))} vs {roles(includes)}")
+    if is_typst and not links(base):
+        # The bundled inline templates use native headings or the #sec macro.
+        def inline_roles(text):
+            titles = re.findall(r'(?m)^(?:=\s+|#sec\[)(.+)$', text)
+            fixed = []
+            for title in titles:
+                if re.match(r"问题[一二三四五六七八九十\d]+", title):
+                    if fixed and fixed[-1] == "problem*":
+                        continue
+                    title = "problem*"
+                fixed.append(title.strip())
+            return fixed
+        if inline_roles(base) != inline_roles(main_text):
+            fail("inline template heading order changed")
+    for name in includes:
+        sample, current = template.parent / name, main.parent / name
+        if (re.search(r'_(?:problem\d+|solution|results|model_design)\.',name)
+                and current.is_file() and sample.is_file() and source(sample).strip()
+                and source(sample).strip() == source(current).strip()):
+            fail(f"unchanged sample solution: {name}")
+
+qids = [int(m[1]) for name in includes
+        if (m := re.search(r'(?:^|[/_-])problem(\d+)\.', name, re.I))]
+if qids and qids != list(range(1, int(expected or len(qids)) + 1)):
+    fail(f"problem sequence {qids} does not cover 1..{expected or len(qids)}")
+if expected and not qids:
+    info("grouped or inline template: verify each task in the rendered paper manually")
+
 include_paths = [(main.parent / inc).resolve() for inc in includes]
 include_names = [Path(inc).name for inc in includes]
 
@@ -358,12 +463,12 @@ for name in include_names:
     seen.add(name)
 
 for inc, path in zip(includes, include_paths):
-    if not path.exists():
+    if not path.is_file():
         fail(f"included {engine_name} file does not exist: {inc}")
 
 actual_names = [path.name for path in section_files]
 if includes:
-    included_set = set(include_names)
+    included_set = set(include_names) | {p.name for p in module_paths}
     for name in actual_names:
         if name not in included_set and not name.startswith("A_"):
             warn(f"body section file not included by main: {name}")
@@ -388,7 +493,7 @@ if problem_analysis and problem_analysis.exists():
     problem_hits = re.findall(r"(?:子问题|问题)\s*[一二三四五六七八九十0-9]+", pa)
     expected_problem_count = len(set(problem_hits))
     paper_problem_sections = [name for name in include_names or actual_names if re.search(r"problem|问题|q\d", name, re.I)]
-    if expected_problem_count and paper_problem_sections and len(paper_problem_sections) < min(expected_problem_count, 3):
+    if expected_problem_count and paper_problem_sections and len(paper_problem_sections) < expected_problem_count:
         warn(
             "paper problem sections may be fewer than analysis subproblems: "
             f"paper={len(paper_problem_sections)}, analysis={expected_problem_count}"
@@ -396,7 +501,12 @@ if problem_analysis and problem_analysis.exists():
 else:
     info("problem analysis file not supplied/found; skip subproblem count check")
 
-placeholder_re = re.compile(r"PLACEHOLDER|TODO|TBD|XXX|待补充|待续写|这里补|示例数据|待完善")
+placeholder_re = re.compile(
+    r"PLACEHOLDER|TODO|TBD|XXX|待补充|待续写|这里补|示例数据|待完善|中文摘要内容|关键词1"
+    r"|论文标题(?=[}\]\\])|\[论文题目\]|\[Paper Title\]|\[Team Number\]|\[Summary: problem overview"
+    r"|本文针对数学建模竞赛题目，建立了完整的数学模型体系"
+    r"|随机森林的测试集 .{0,16}达到 0\.896，优于线性回归的 0\.834"
+)
 default_internal_terms = [
     "RESULTS_REPORT",
     "ANALYSIS_MODELING_REPORT.md",
@@ -415,7 +525,19 @@ if all_results:
 internal_terms = sorted(set(term for term in internal_terms if term))
 internal_re = re.compile("|".join(re.escape(term) for term in internal_terms)) if internal_terms else None
 
-typ_files = unique_paths([main] + section_files + ([refs] if refs and refs.exists() else []) + sorted(paper.glob(section_ext)))
+active_files = [p for p in include_paths + module_paths if p.is_file()]
+# Inline Typst templates ship unused chapter examples alongside the real entry.
+if is_typst and not includes and re.search(r"(?m)^(?:=\s+|#sec\[)", main_text):
+    section_files = []
+    if refs and refs not in active_files and refs.resolve() not in active_files:
+        refs = None
+    info("inline entry: check headings and bibliography in the rendered document")
+elif is_typst and includes:
+    section_files = [p for p in section_files if p.resolve() in active_files or p.name in main_text]
+if not includes and not re.search(r'(?m)^(?:=\s+\S|#sec\[)|\\section\*?\s*\{', main_text):
+    fail("no included sections or inline body headings detected")
+typ_files = unique_paths([main] + section_files + active_files + ([refs] if refs and refs.is_file() else []))
+
 file_texts = []
 combined = []
 section_titles = []
@@ -423,11 +545,19 @@ section_titles = []
 for path in typ_files:
     if not path.exists():
         continue
-    text = read(path)
+    text = source(path)
     file_texts.append((path, text))
     combined.append(text)
     path_rel = rel(path)
 
+    if path.resolve() in include_paths and not text.strip() and path.name.startswith("A_") and path.suffix == ".tex":
+        fail(f"empty appendix included: {path_rel}")
+    if path == main and re.search(
+        r"\[(?:Author Name|学校名称|队员[123]|电话[123]|队伍编号|报名序号)\]"
+        r"|\\newcommand\{\\TeamNumber\}\{0{4,}\}|#let\s+team-number\s*=\s*\"0{4,}\""
+        r"|Team\s+\\#\s+2024000000001\b", text
+    ):
+        fail(f"sample identity in {path_rel}; preserve the field and leave its value blank")
     if placeholder_re.search(text):
         fail(f"placeholder text remains in {path_rel}")
 
@@ -452,6 +582,7 @@ for path in typ_files:
             path.name.startswith("A_")
             or lower_name.startswith("abstract")
             or lower_name.startswith("appendices")
+            or path.resolve() in module_paths
         )
 
         if is_typst:
@@ -514,8 +645,14 @@ else:
     image_re = re.compile(r'\\includegraphics\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}')
 for path, text in file_texts:
     for ref in image_re.findall(text):
-        target = (path.parent / ref).resolve()
-        if not target.exists():
+        target = ((main.parent if is_latex else path.parent) / ref).resolve()
+        if is_latex and ("\\" in ref or r"\graphicspath" in main_text):
+            warn(f"verify macro or graphicspath image during compilation: {ref}")
+            continue
+        if is_latex and not target.suffix and any(target.with_suffix(ext).is_file()
+                                                  for ext in (".pdf", ".png", ".jpg", ".jpeg")):
+            continue
+        if not target.is_file():
             fail(f"referenced image does not exist from {rel(path)}: {ref}")
 
 if figures_dir and figures_dir.exists():
@@ -598,7 +735,7 @@ if all_results and all_results.exists():
         key_nums = []
         for num in nums[:100]:
             if abs(num) >= 1:
-                key_nums.append(str(round(num, 4)).rstrip("0").rstrip("."))
+                key_nums.append(f"{num:.4f}".rstrip("0").rstrip("."))
         if key_nums and not any(num and num in paper_text for num in key_nums[:30]):
             warn("numeric values from all-results JSON are hard to find in paper")
     except Exception as exc:
@@ -607,7 +744,7 @@ else:
     info("all-results JSON not supplied/found; skip JSON numeric scan")
 
 if exit_code == 0:
-    print("PASS: writing text gate passed")
+    print("PASS: writing text gate passed (static scope only; verify values, PDF and contest rules separately)")
 else:
     print("FAIL: writing text gate failed")
 

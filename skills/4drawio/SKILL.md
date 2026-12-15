@@ -34,7 +34,7 @@ reports/DRAWIO_REPORT.md
 
 如果某类图不需要生成，必须在 `reports/DRAWIO_REPORT.md` 中说明原因。竞赛论文通常至少需要一张 `fig_roadmap` 技术路线图。
 
-读取这些文件的目的不是提取数据作图，而是理解论文方法、章节结构、子问题关系和已有图表，避免重复。
+总体路线图和普通求解流程按 `../adaptive-academic-flowchart/SKILL.md` 组织。需要展开具体算法内部机制时使用 `../sci-algorithm-drawio/SKILL.md` 核实原理与连线。按图的用途选择专项指导，不重复绘制同一张图。
 
 ## 工作流程
 
@@ -42,19 +42,7 @@ reports/DRAWIO_REPORT.md
 
 先读取以下文件（存在则读取）：`reports/ANALYSIS_MODELING_REPORT.md`、`reports/RESULTS_REPORT.md`、`figures/` 目录列表。
 
-然后从前序文档提取非数据图需求，输出一个清单：
-
-```text
-DRAWIO PLAN CHECKLIST:
-[ ] fig_roadmap      技术路线图，放在问题重述/绪论
-[ ] fig_flow_q1      问题一求解流程图
-[ ] fig_flow_q2      问题二求解流程图
-[ ] fig_flow_q3      问题三求解流程图
-[ ] fig_pipeline     数据处理流程图
-[ ] fig_model        模型结构/变量关系图
-```
-
-清单不是固定模板，要根据题目实际删减或增补。不要为了凑图生成无意义图示。
+对照各问依赖与现有图表，列出需要解释的关系、拟放章节和信息来源。先判断读者是否需要整体路线图，再检查哪些分支、迭代、决策或约束需要局部放大。简单顺序用文字就能讲清时不凑图。
 
 ### Step 2: 判定图类型
 
@@ -90,24 +78,7 @@ DrawIO 内容要求：
 - 图中不写大段解释，解释留给论文正文。
 - 不使用装饰性阴影和过度渐变。
 
-生成大 XML 时，分段写入，避免截断。示例：
-
-```bash
-mkdir -p figures
-cat << 'XMLEOF' > figures/fig_roadmap.drawio
-<mxfile>
-  <diagram name="Page-1">
-    <mxGraphModel>
-      <root>
-        <mxCell id="0"/>
-        <mxCell id="1" parent="0"/>
-        <!-- nodes and edges -->
-      </root>
-    </mxGraphModel>
-  </diagram>
-</mxfile>
-XMLEOF
-```
+按真实输入、处理、分支和输出检查每条箭头。用最终排印宽度预览，核对文字、留白和线条。不要把示意流程写成求解结果。
 
 ### Step 4: 导出 PDF
 
